@@ -1,6 +1,16 @@
 import warnings
 warnings.filterwarnings('ignore', message=r'\s*Eventlet is deprecated')   # aviso do eventlet ao importar
 
+from importlib.util import find_spec
+_faltando = [m for m in ('bottle', 'eventlet', 'socketio') if find_spec(m) is None]
+if _faltando:
+    raise SystemExit(
+        f'Dependências não encontradas: {", ".join(_faltando)}\n'
+        'Ative o ambiente virtual e instale as dependências:\n'
+        '    source .venv/bin/activate\n'
+        '    pip install -r requirements.txt\n'
+        'Depois rode de novo: python3 route.py')
+
 import eventlet
 eventlet.monkey_patch()      # antes dos outros imports: deixa a biblioteca padrão cooperativa (WebSocket)
 
