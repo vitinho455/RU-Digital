@@ -1,0 +1,13 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Banco de dados SQLite (criado na primeira execução, com as contas de exemplo)
+*.db
+
+# Arquivos enviados pelos usuários (cardápios e fotos de perfil)
+app/uploads/cardapios/*
+!app/uploads/cardapios/.gitkeep
+app/uploads/fotos/
