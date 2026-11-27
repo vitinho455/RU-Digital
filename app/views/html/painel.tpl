@@ -1,13 +1,13 @@
 % rebase('app/views/html/base', titulo='Meu painel', ativo='painel', sessao=sessao, flash=flash)
-<h1>Olá, {{aluno.nome.split()[0]}}</h1>
+<h1>Olá, <span id="aluno-primeiro-nome">{{aluno.nome.split()[0]}}</span></h1>
 <div class="grade">
     <div class="coluna">
         <div class="ficha" role="group" aria-label="Saldo do cartão do RU">
             <div class="ficha-corpo">
                 <p class="ficha-rotulo">Saldo no cartão do RU</p>
-                <p class="ficha-valor">{{brl(carteira.saldo_atual)}}</p>
+                <p class="ficha-valor" id="saldo" aria-live="polite">{{brl(carteira.saldo_atual)}}</p>
             </div>
-            <p class="ficha-anterior">Saldo anterior: {{brl(carteira.saldo_anterior)}}</p>
+            <p class="ficha-anterior">Saldo anterior: <span id="saldo-anterior">{{brl(carteira.saldo_anterior)}}</span></p>
         </div>
 
         <form class="formulario recarga" method="post" action="/recarga">
@@ -36,10 +36,10 @@
             <span class="foto iniciais" aria-hidden="true">{{iniciais(aluno.nome)}}</span>
             % end
             <div>
-                <h2 id="titulo-dados">{{aluno.nome}}</h2>
+                <h2 id="titulo-dados"><span id="aluno-nome">{{aluno.nome}}</span></h2>
                 <dl>
                     <dt>Código RU</dt><dd>{{aluno.matricula}}</dd>
-                    <dt>E-mail</dt><dd>{{aluno.email}}</dd>
+                    <dt>E-mail</dt><dd id="aluno-email">{{aluno.email}}</dd>
                 </dl>
                 <a class="editar-perfil" href="/perfil">Editar perfil</a>
             </div>
@@ -47,11 +47,10 @@
 
         <section aria-labelledby="titulo-historico">
             <h2 id="titulo-historico">Últimas movimentações</h2>
-            % if carteira.historico_transacoes:
-            <div class="rolagem">
+            <div class="rolagem" id="tabela-historico" {{'' if carteira.historico_transacoes else 'hidden'}}>
                 <table>
                     <thead><tr><th scope="col">Data</th><th scope="col">Descrição</th><th scope="col" class="num">Valor</th><th scope="col" class="num">Saldo</th></tr></thead>
-                    <tbody>
+                    <tbody id="corpo-historico">
                     % for t in carteira.historico_transacoes:
                         <tr>
                             <td>{{data_br(t['criado_em'])}}</td>
@@ -67,9 +66,7 @@
                     </tbody>
                 </table>
             </div>
-            % else:
-            <p class="vazio">Você ainda não tem movimentações. Faça sua primeira recarga ao lado.</p>
-            % end
+            <p class="vazio" id="sem-historico" {{'hidden' if carteira.historico_transacoes else ''}}>Você ainda não tem movimentações. Faça sua primeira recarga ao lado.</p>
         </section>
     </div>
 </div>

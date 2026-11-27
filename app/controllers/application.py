@@ -1,11 +1,12 @@
 import hmac
 import os
 import re
-from datetime import datetime
 from urllib.parse import urlencode
 
 from bottle import BaseTemplate, abort, redirect, request, response, static_file, template
 
+from app.controllers import tempo_real
+from app.controllers.formatos import brl, data_br, iniciais
 from app.models import db, sessoes
 from app.models.admin import Admin
 from app.models.aluno import Aluno
@@ -17,20 +18,6 @@ COOKIE = 'ru_sessao'
 
 
 # Funções de apoio disponíveis em todos os templates ------------------------
-
-def brl(valor: float) -> str:
-    texto = f'{valor:,.2f}'.replace(',', '_').replace('.', ',').replace('_', '.')
-    return f'R$ {texto}'
-
-
-def data_br(iso: str) -> str:
-    return datetime.fromisoformat(iso).strftime('%d/%m/%Y às %H:%M') if iso else 'não informado'
-
-
-def iniciais(nome: str) -> str:
-    partes = nome.split()
-    return (partes[0][0] + (partes[-1][0] if len(partes) > 1 else '')).upper()
-
 
 _ESTATICO = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'static')
 
@@ -44,6 +31,13 @@ def versao(caminho: str) -> int:
 
 
 BaseTemplate.defaults.update(brl=brl, data_br=data_br, iniciais=iniciais, versao=versao)
+
+
+MOTIVOS_SAIDA = {
+    'excluida': 'Sua conta foi excluída pela administração do RU.',
+    'senha': 'Sua senha foi redefinida pela administração do RU. Entre com a nova senha.',
+    'saiu': 'Você saiu da sua conta.',
+}
 
 
 def _erro(texto):
@@ -114,7 +108,8 @@ class Application():
         sessao = self._sessao()
         if sessao:
             redirect(self._inicio(sessao))
-        return self._view('login', email='')
+        motivo = MOTIVOS_SAIDA.get(request.query.get('motivo', ''))
+        return self._view('login', flash={'tipo': 'info', 'texto': motivo} if motivo else None, email='')
 
     def login(self):
         email = (request.forms.getunicode('email') or '').strip()
@@ -147,12 +142,14 @@ class Application():
                               dominio=DOMINIO_INSTITUCIONAL, senha_min=Aluno.SENHA_MIN)
         token = self._abrir_sessao('aluno', aluno.matricula)
         sessoes.definir_flash(token, 'ok', 'Conta criada! Faça sua primeira recarga para usar o RU.')
+        tempo_real.notificar_usuarios()
         redirect('/painel')
 
     def logout(self):
         sessao = self._exigir()
         self._checar_csrf(sessao)
         sessoes.encerrar(sessao['token'])
+        tempo_real.encerrar_sessao(sessao['token'])     # outras abas da mesma sessão vão para o login
         response.delete_cookie(COOKIE, path='/')
         redirect('/login')
 
@@ -200,6 +197,8 @@ class Application():
         forma = cartao.rotulo if cartao else 'PIX'
         if aluno.realizar_recarga(valor, f'Recarga via {forma} (simulada)'):
             self._flash(sessao, 'ok', f'Recarga via {forma} concluída. Saldo atual: {brl(aluno.consultar_saldo())}.')
+            tempo_real.notificar_carteira(aluno)     # outras abas/aparelhos do aluno
+            tempo_real.notificar_usuarios()          # saldo na tela dos admins
         redirect('/painel')
 
     def adicionar_cartao(self):
@@ -261,6 +260,9 @@ class Application():
             response.status = 400
             return self.perfil(_erro(str(erro)), {'nome': nome, 'email': email})
         self._flash(sessao, 'ok', 'Perfil atualizado.')
+        if sessao['tipo'] == 'aluno':
+            tempo_real.notificar_perfil_aluno(usuario)
+        tempo_real.notificar_usuarios()
         redirect('/perfil')
 
     def foto_perfil(self, nome):
@@ -296,14 +298,16 @@ class Application():
             redirect('/login')
         return admin
 
-    def admin_usuarios(self, erro='', form=None):
-        """Tela inicial do admin: quem está cadastrado, e os pop-ups para cadastrar e excluir."""
+    def admin_usuarios(self, erro='', form=None, erro_edicao='', edicao=None):
+        """Tela inicial do admin: quem está cadastrado, e os pop-ups para cadastrar, editar e excluir."""
         sessao = self._exigir('admin')
-        usuarios = self._admin_logado(sessao).listar_usuarios()
-        if erro:
+        self._admin_logado(sessao)
+        usuarios = tempo_real.dados_usuarios()
+        if erro or erro_edicao:
             response.status = 400
         return self._view('admin_usuarios', sessao, alunos=usuarios['alunos'], admins=usuarios['admins'],
                           erro=erro, form=form or {'tipo': 'aluno', 'nome': '', 'email': ''},
+                          erro_edicao=erro_edicao, edicao=edicao or {'matricula': '', 'nome': '', 'email': ''},
                           dominio=DOMINIO_INSTITUCIONAL, senha_min=Aluno.SENHA_MIN)
 
     def cadastrar_usuario(self):
@@ -327,6 +331,31 @@ class Application():
             return self.admin_usuarios(str(erro), {'tipo': tipo if tipo in ('aluno', 'admin') else 'aluno',
                                                    'nome': nome, 'email': email})
         self._flash(sessao, 'ok', mensagem)
+        tempo_real.notificar_usuarios()
+        redirect('/admin')
+
+    def editar_aluno(self, matricula):
+        sessao = self._exigir('admin')
+        self._checar_csrf(sessao)
+        admin = self._admin_logado(sessao)
+        nome = request.forms.getunicode('nome') or ''
+        email = (request.forms.getunicode('email') or '').strip()
+        senha = request.forms.getunicode('senha') or ''
+        try:
+            aluno = admin.editar_aluno(matricula, nome, email, senha)
+        except ValueError as erro:
+            if Aluno.buscar_por_matricula(matricula) is None:
+                self._flash(sessao, 'erro', str(erro))
+                redirect('/admin')
+            return self.admin_usuarios(erro_edicao=str(erro),
+                                       edicao={'matricula': matricula, 'nome': nome, 'email': email})
+        if senha:
+            tempo_real.encerrar_sessoes_aluno(matricula)
+            self._flash(sessao, 'ok', f'Dados de {aluno.nome} atualizados e senha redefinida. Informe a nova senha ao aluno.')
+        else:
+            tempo_real.notificar_perfil_aluno(aluno, por_admin=True)
+            self._flash(sessao, 'ok', f'Dados de {aluno.nome} atualizados.')
+        tempo_real.notificar_usuarios()
         redirect('/admin')
 
     def excluir_admin(self, id_admin):
@@ -336,6 +365,8 @@ class Application():
         try:
             nome = admin.excluir_admin(id_admin)
             self._flash(sessao, 'ok', f'Administrador {nome} excluído.')
+            tempo_real.encerrar_conta('admin', id_admin)
+            tempo_real.notificar_usuarios()
         except ValueError as erro:
             self._flash(sessao, 'erro', str(erro))
         redirect('/admin')
@@ -347,6 +378,8 @@ class Application():
         try:
             nome = admin.excluir_aluno(matricula)
             self._flash(sessao, 'ok', f'Aluno {nome} excluído.')
+            tempo_real.encerrar_conta('aluno', matricula)
+            tempo_real.notificar_usuarios()
         except ValueError as erro:
             self._flash(sessao, 'erro', str(erro))
         redirect('/admin')
@@ -373,6 +406,7 @@ class Application():
             cardapio = CardapioSemanal()
             cardapio.carregar_documento(url)
             self._flash(sessao, 'ok', admin.atualizar_cardapio(cardapio))
+            tempo_real.notificar_cardapio()          # quem está com o cardápio aberto vê o novo na hora
         except ValueError as erro:
             self._flash(sessao, 'erro', str(erro))
         redirect('/admin/cardapio')

@@ -84,14 +84,41 @@ document.addEventListener('DOMContentLoaded', function () {
         });
     });
 
-    // Pop-ups (<dialog>): botões que abrem e fecham; Esc também fecha
-    document.querySelectorAll('[data-abrir-dialogo]').forEach(function (botao) {
-        botao.addEventListener('click', function () {
-            document.getElementById(botao.dataset.abrirDialogo).showModal();
-        });
-    });
-    document.querySelectorAll('[data-fechar-dialogo]').forEach(function (botao) {
-        botao.addEventListener('click', function () { botao.closest('dialog').close(); });
+    // Pop-ups (<dialog>): botões que abrem e fecham; Esc também fecha.
+    // Os cliques são tratados no documento porque as linhas das tabelas do admin são recriadas pelo WebSocket.
+    function preencher(dialogo, dados) {
+        dialogo.querySelectorAll('[data-campo]').forEach(function (el) { el.textContent = dados[el.dataset.campo] || ''; });
+    }
+    document.addEventListener('click', function (evento) {
+        var botao = evento.target.closest('button');
+        if (!botao) return;
+        var d = botao.dataset, dialogo;
+        if (d.abrirDialogo) {
+            document.getElementById(d.abrirDialogo).showModal();
+        } else if (botao.hasAttribute('data-fechar-dialogo')) {
+            botao.closest('dialog').close();
+        } else if (botao.hasAttribute('data-editar-aluno')) {
+            dialogo = document.getElementById('dialogo-editar-aluno');
+            var form = document.getElementById('form-editar-aluno');
+            form.action = '/admin/alunos/' + encodeURIComponent(d.matricula) + '/editar';
+            form.nome.value = d.nome;
+            form.email.value = d.email;
+            form.senha.value = '';
+            var erroAntigo = form.querySelector('.aviso.erro');
+            if (erroAntigo) erroAntigo.remove();
+            preencher(dialogo, d);
+            dialogo.showModal();
+        } else if (botao.hasAttribute('data-excluir-aluno')) {
+            dialogo = document.getElementById('dialogo-excluir-aluno');
+            document.getElementById('form-excluir-aluno').action = '/admin/alunos/' + encodeURIComponent(d.matricula) + '/excluir';
+            preencher(dialogo, d);
+            dialogo.showModal();
+        } else if (botao.hasAttribute('data-excluir-admin')) {
+            dialogo = document.getElementById('dialogo-excluir-admin');
+            document.getElementById('form-excluir-admin').action = '/admin/admins/' + encodeURIComponent(d.id) + '/excluir';
+            preencher(dialogo, d);
+            dialogo.showModal();
+        }
     });
     var reaberto = document.querySelector('dialog[data-abrir]');   // o servidor devolveu um erro de formulário
     if (reaberto) reaberto.showModal();
@@ -153,5 +180,177 @@ document.addEventListener('DOMContentLoaded', function () {
 
         // Limpa o endereço (valor e cartão escolhidos voltam preenchidos só uma vez)
         if (selecao && window.location.search) history.replaceState(null, '', window.location.pathname);
+    }
+
+    // ------------------------------------------------------------------------------------------
+    // Tempo real (WebSocket via Socket.IO). O servidor avisa quando algo muda e a página se atualiza
+    // sozinha, sem recarregar. Só conecta quem está logado (o servidor confere o cookie de sessão).
+    if (document.body.hasAttribute('data-tempo-real') && window.io) {
+        var meuTipo = document.body.dataset.tipo, meuId = document.body.dataset.usuario;
+        var indicador = document.getElementById('ao-vivo');
+        var avisos = document.getElementById('avisos-tempo-real');
+        var socket = io({ transports: ['websocket', 'polling'] });
+
+        function estado(nome, texto) {
+            if (!indicador) return;
+            indicador.dataset.estado = nome;
+            indicador.textContent = texto;
+        }
+        socket.on('connect', function () { estado('conectado', 'Ao vivo'); });
+        socket.on('disconnect', function () { estado('desconectado', 'Reconectando…'); });
+        socket.on('connect_error', function () { estado('desconectado', 'Sem conexão'); });
+
+        // Aviso flutuante que some sozinho
+        function avisar(texto, link) {
+            if (!avisos) return;
+            var item = document.createElement('div');
+            item.className = 'aviso-tempo-real';
+            item.textContent = texto;
+            if (link) {
+                var a = document.createElement('a');
+                a.href = link.href;
+                a.textContent = link.texto;
+                item.appendChild(document.createTextNode(' '));
+                item.appendChild(a);
+            }
+            avisos.appendChild(item);
+            setTimeout(function () { item.classList.add('saindo'); }, 6000);
+            setTimeout(function () { item.remove(); }, 6600);
+        }
+        function destacar(el) {
+            if (!el) return;
+            el.classList.remove('destaque-tempo-real');
+            void el.offsetWidth;             // reinicia a animação
+            el.classList.add('destaque-tempo-real');
+        }
+        function texto(id, valor) {
+            var el = document.getElementById(id);
+            if (el && el.textContent !== valor) { el.textContent = valor; destacar(el); }
+        }
+        // Cria um elemento com classe e texto (textContent: nada vindo do servidor vira HTML)
+        function el(tag, classe, conteudo) {
+            var e = document.createElement(tag);
+            if (classe) e.className = classe;
+            if (conteudo !== undefined) e.textContent = conteudo;
+            return e;
+        }
+        function botao(rotulo, classe, dados, aria) {
+            var b = el('button', classe, rotulo);
+            b.type = 'button';
+            b.setAttribute('aria-label', aria);
+            Object.keys(dados).forEach(function (k) { b.setAttribute(k, dados[k]); });
+            return b;
+        }
+        function status(online) {
+            var td = el('td');
+            var s = el('span', 'status', online ? 'Online' : 'Offline');
+            s.dataset.online = online ? '1' : '0';
+            td.appendChild(s);
+            return td;
+        }
+
+        // Saída forçada: conta excluída, senha redefinida ou logout em outra aba
+        socket.on('sessao_encerrada', function (dados) {
+            socket.disconnect();
+            window.location.href = '/login?motivo=' + encodeURIComponent(dados.motivo);
+        });
+
+        // Aluno: saldo e movimentações (recarga feita em outra aba ou aparelho)
+        socket.on('carteira', function (dados) {
+            texto('saldo', dados.saldo);
+            texto('saldo-anterior', dados.anterior);
+            var corpo = document.getElementById('corpo-historico');
+            if (!corpo) return;
+            corpo.replaceChildren.apply(corpo, dados.historico.map(function (t) {
+                var tr = el('tr');
+                tr.appendChild(el('td', '', t.data));
+                tr.appendChild(el('td', '', t.descricao));
+                var recarga = t.tipo === 'recarga';
+                tr.appendChild(el('td', 'num ' + (recarga ? 'entrada-valor' : 'saida-valor'), (recarga ? '+ ' : '- ') + t.valor));
+                tr.appendChild(el('td', 'num', t.saldo));
+                return tr;
+            }));
+            document.getElementById('tabela-historico').hidden = dados.historico.length === 0;
+            document.getElementById('sem-historico').hidden = dados.historico.length > 0;
+            if (corpo.firstChild) destacar(corpo.firstChild);
+        });
+
+        // Aluno: nome e e-mail alterados (pelo próprio aluno em outra aba ou pela administração)
+        socket.on('perfil', function (dados) {
+            texto('aluno-nome', dados.nome);
+            texto('aluno-primeiro-nome', dados.nome.split(' ')[0]);
+            texto('aluno-email', dados.email);
+            if (dados.por_admin) avisar('A administração do RU atualizou os seus dados cadastrais.');
+        });
+
+        // Admin: tabelas de usuários (cadastros, exclusões, recargas, quem está online)
+        socket.on('usuarios', function (dados) {
+            var corpoAlunos = document.getElementById('corpo-alunos');
+            var corpoAdmins = document.getElementById('corpo-admins');
+            if (!corpoAlunos || !corpoAdmins) return;
+            corpoAlunos.replaceChildren.apply(corpoAlunos, dados.alunos.map(function (a) {
+                var tr = el('tr');
+                tr.appendChild(status(a.online));
+                [a.nome, a.email, a.matricula, a.cadastro].forEach(function (v) { tr.appendChild(el('td', '', v)); });
+                tr.appendChild(el('td', 'num', a.saldo));
+                var acoes = el('td', 'num acoes-linha');
+                acoes.appendChild(botao('Editar', 'link', { 'data-editar-aluno': '', 'data-matricula': a.matricula,
+                    'data-nome': a.nome, 'data-email': a.email }, 'Editar ' + a.nome));
+                acoes.appendChild(document.createTextNode(' '));
+                acoes.appendChild(botao('Excluir', 'link perigo', { 'data-excluir-aluno': '', 'data-matricula': a.matricula,
+                    'data-nome': a.nome, 'data-email': a.email, 'data-saldo': a.saldo }, 'Excluir ' + a.nome));
+                tr.appendChild(acoes);
+                return tr;
+            }));
+            corpoAdmins.replaceChildren.apply(corpoAdmins, dados.admins.map(function (a) {
+                var tr = el('tr'), eu = a.id_admin === meuId;
+                tr.appendChild(status(a.online));
+                var nome = el('td', '', a.nome);
+                if (eu) { nome.appendChild(document.createTextNode(' ')); nome.appendChild(el('span', 'etiqueta', 'você')); }
+                tr.appendChild(nome);
+                tr.appendChild(el('td', '', a.email));
+                tr.appendChild(el('td', '', a.id_admin));
+                var acoes = el('td', 'num acoes-linha');
+                if (!eu) acoes.appendChild(botao('Excluir', 'link perigo', { 'data-excluir-admin': '', 'data-id': a.id_admin,
+                    'data-nome': a.nome, 'data-email': a.email }, 'Excluir ' + a.nome));
+                tr.appendChild(acoes);
+                return tr;
+            }));
+            document.getElementById('tabela-alunos').hidden = dados.alunos.length === 0;
+            document.getElementById('sem-alunos').hidden = dados.alunos.length > 0;
+            var na = dados.alunos.length, nd = dados.admins.length;
+            document.getElementById('contagem').textContent = na + (na === 1 ? ' aluno' : ' alunos') + ' e ' +
+                nd + (nd === 1 ? ' administrador' : ' administradores') + ' no sistema.';
+        });
+
+        // Todos: novo cardápio publicado
+        socket.on('cardapio', function (dados) {
+            var moldura = document.getElementById('cardapio-moldura');
+            if (moldura) {                       // página do cardápio aberta: troca o PDF na hora
+                var obj = el('object');
+                obj.type = 'application/pdf';
+                obj.data = dados.url;
+                obj.setAttribute('aria-label', 'Cardápio semanal em PDF');
+                moldura.replaceChildren(obj);
+                document.querySelectorAll('[data-link-cardapio]').forEach(function (a) { a.href = dados.url; });
+                document.getElementById('cardapio-publicado').hidden = false;
+            }
+            var atual = document.getElementById('cardapio-atual');
+            if (atual) atual.hidden = false;
+            if (document.getElementById('cardapio-vazio')) document.getElementById('cardapio-vazio').hidden = true;
+            texto('cardapio-data', dados.publicado);
+            var lista = document.getElementById('lista-anteriores');
+            if (lista) {                         // gestão do cardápio (admin)
+                lista.replaceChildren.apply(lista, dados.anteriores.map(function (c) {
+                    var li = el('li'), a = el('a', '', 'PDF de ' + c.publicado);
+                    a.href = c.url; a.target = '_blank'; a.rel = 'noopener';
+                    li.appendChild(a);
+                    return li;
+                }));
+                document.getElementById('secao-anteriores').hidden = dados.anteriores.length === 0;
+            }
+            if (moldura) avisar('O cardápio foi atualizado agora.');
+            else if (meuTipo === 'aluno') avisar('Novo cardápio da semana publicado.', { href: '/cardapio', texto: 'Ver cardápio' });
+        });
     }
 });

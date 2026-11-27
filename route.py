@@ -1,4 +1,12 @@
+import warnings
+warnings.filterwarnings('ignore', message=r'\s*Eventlet is deprecated')   # aviso do eventlet ao importar
+
+import eventlet
+eventlet.monkey_patch()      # antes dos outros imports: deixa a biblioteca padrão cooperativa (WebSocket)
+
+import socketio
 from app.controllers.application import Application
+from app.controllers.tempo_real import sio
 from bottle import Bottle, route, run, request, static_file
 from bottle import redirect, template, response
 
@@ -96,6 +104,10 @@ def admin():
 def admin_usuarios_cadastrar():
     return ctl.cadastrar_usuario()
 
+@app.route('/admin/alunos/<matricula>/editar', method='POST')
+def admin_alunos_editar(matricula):
+    return ctl.editar_aluno(matricula)
+
 @app.route('/admin/alunos/<matricula>/excluir', method='POST')
 def admin_alunos_excluir(matricula):
     return ctl.excluir_aluno(matricula)
@@ -126,6 +138,12 @@ def erro_404(erro):
 #-----------------------------------------------------------------------------
 
 
-if __name__ == '__main__':
+# O Socket.IO (WebSocket) atende em /socket.io/; o resto vai para o Bottle.
+aplicacao = socketio.WSGIApp(sio, app)
 
-    run(app, host='0.0.0.0', port=8080, debug=True)
+if __name__ == '__main__':
+    from bottle import debug
+    from eventlet import wsgi
+    debug(True)
+    print('RU UnB em http://localhost:8080 (WebSocket ativo)')
+    wsgi.server(eventlet.listen(('0.0.0.0', 8080)), aplicacao, log_output=False)

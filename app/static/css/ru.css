@@ -55,6 +55,7 @@ main { max-width: 68rem; margin: 0 auto; padding: 2rem 1rem 4rem; }
 .aviso { margin: 0 0 1.5rem; padding: .8rem 1rem; border-radius: var(--raio); border-left: 5px solid; background: var(--superficie); font-weight: 500; }
 .aviso.ok { border-color: var(--ok); color: var(--ok); }
 .aviso.erro { border-color: var(--erro); color: var(--erro); }
+.aviso.info { border-color: var(--azul); color: var(--azul-escuro); }
 
 /* Grade de duas colunas */
 .grade { display: grid; grid-template-columns: minmax(0, 24rem) minmax(0, 1fr); gap: 2.5rem; align-items: start; }
@@ -167,6 +168,31 @@ fieldset.tipo legend { font-weight: 600; padding: 0; margin-bottom: .25rem; }
 .cartoes small { display: block; color: var(--suave); }
 .cartoes form { margin: 0; }
 .remover { font: inherit; color: var(--erro); background: none; border: 0; padding: .5rem; text-decoration: underline; cursor: pointer; }
+
+/* Tempo real (WebSocket) */
+.ao-vivo { display: inline-flex; align-items: center; gap: .4rem; font-size: .85rem; font-weight: 600; padding: .15rem .6rem; border-radius: 999px; background: rgba(255,255,255,.15); }
+.ao-vivo::before { content: ''; width: .55rem; height: .55rem; border-radius: 50%; background: #C9D3DF; }
+.ao-vivo[data-estado=conectado]::before { background: #4ADE80; box-shadow: 0 0 0 3px rgba(74,222,128,.3); animation: pulso 2s ease-in-out infinite; }
+.ao-vivo[data-estado=desconectado]::before { background: var(--destaque); }
+@keyframes pulso { 50% { box-shadow: 0 0 0 6px rgba(74,222,128,0); } }
+
+.status { display: inline-flex; align-items: center; gap: .4rem; font-size: .85rem; font-weight: 600; color: var(--suave); }
+.status::before { content: ''; width: .6rem; height: .6rem; border-radius: 50%; background: #A0AEC0; }
+.status[data-online="1"] { color: var(--ok); }
+.status[data-online="1"]::before { background: #22A55B; }
+
+.avisos-tempo-real { position: fixed; right: 1rem; bottom: 1rem; display: grid; gap: .6rem; z-index: 20; width: min(24rem, calc(100% - 2rem)); }
+.aviso-tempo-real { background: var(--tinta); color: #fff; padding: .85rem 1.1rem; border-radius: var(--raio); box-shadow: 0 8px 24px rgba(20,36,59,.25); font-weight: 500; animation: entrar .25s ease-out; transition: opacity .5s, transform .5s; }
+.aviso-tempo-real a { color: var(--destaque); font-weight: 700; }
+.aviso-tempo-real.saindo { opacity: 0; transform: translateY(.5rem); }
+@keyframes entrar { from { opacity: 0; transform: translateY(.75rem); } }
+
+.destaque-tempo-real { animation: destaque 1.6s ease-out; }
+tr.destaque-tempo-real td { animation: destaque-linha 1.6s ease-out; }
+@keyframes destaque { 0%, 30% { background: rgba(242,183,5,.45); border-radius: 4px; } }
+.ficha .destaque-tempo-real { animation-name: destaque-ficha; }
+@keyframes destaque-ficha { 0%, 30% { color: var(--destaque); } }
+@keyframes destaque-linha { 0%, 30% { background: #FFF3C4; } }
 
 /* Login e erros */
 .entrada { max-width: 28rem; margin: 2rem auto; }

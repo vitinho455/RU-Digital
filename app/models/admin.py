@@ -49,7 +49,8 @@ class Admin:
 
     # ----------------------------------------------------------- usuários
 
-    def listar_usuarios(self) -> dict:
+    @staticmethod
+    def listar_usuarios() -> dict:
         """Todos os cadastrados: {'alunos': [...], 'admins': [...]} (sem senhas)."""
         with db.transacao() as con:
             alunos = con.execute(
@@ -62,6 +63,27 @@ class Admin:
     def cadastrar_aluno(self, nome, email, senha):
         """Cadastra um aluno (carteira zerada), por exemplo para ajudar em caso de dificuldade ou para testes."""
         return Aluno.cadastrar(nome, email, senha)
+
+    def editar_aluno(self, matricula, nome, email, nova_senha=''):
+        """Corrige nome e e-mail de um aluno e, se informada, define uma nova senha.
+
+        Devolve o Aluno atualizado. Levanta ValueError com a mensagem a mostrar; nesse caso nada é alterado.
+        """
+        aluno = Aluno.buscar_por_matricula(matricula)
+        if aluno is None:
+            raise ValueError('Aluno não encontrado.')
+        if nova_senha:
+            erro = perfil.validar_senha(nova_senha, Aluno.SENHA_MIN)
+            if erro:
+                raise ValueError(erro)
+        aluno.atualizar_perfil(nome, email)          # valida nome/e-mail e mantém a foto
+        if nova_senha:
+            with db.transacao() as con:
+                con.execute('UPDATE alunos SET senha_hash = ? WHERE matricula = ?',
+                            (seguranca.gerar_hash(nova_senha), matricula))
+                # Senha trocada: quem estava logado com a senha antiga precisa entrar de novo.
+                con.execute("DELETE FROM sessoes WHERE tipo = 'aluno' AND usuario_id = ?", (matricula,))
+        return aluno
 
     def cadastrar_admin(self, nome, email, senha):
         """Cadastra outro administrador. Levanta ValueError com a mensagem a mostrar."""
